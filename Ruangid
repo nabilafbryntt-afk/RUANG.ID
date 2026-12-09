@@ -1,0 +1,376 @@
+-- ==========================================
+-- CLIPCUAN PREMIUM+++ DATABASE SCHEMA (POSTGRESQL / SUPABASE)
+-- ==========================================
+
+create extension if not exists "pgcrypto";
+
+-- 1. PROFILES (Terhubung ke auth.users Supabase)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text not null,
+  full_name text not null,
+  role text not null check (role in ('clipper', 'brand', 'admin')) default 'clipper',
+  wallet_balance numeric(14,2) not null default 0 check (wallet_balance >= 0),
+  pending_balance numeric(14,2) not null default 0 check (pending_balance >= 0),
+  bank_name text,
+  bank_account_number text,
+  bank_account_holder text,
+  is_suspended boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- Otomatis buat profile saat user baru daftar via Supabase Auth
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  insert into public.profiles (id, email, full_name, role)
+  values (
+    new.id,
+    new.email,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1)),
+    case
+      when new.raw_user_meta_data->>'role' in ('clipper', 'brand', 'admin')
+      then new.raw_user_meta_data->>'role'
+      else 'clipper'
+    end
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute procedure public.handle_new_user();
+
+-- 2. SOCIAL ACCOUNTS (Verifikasi kepemilikan akun sosmed clipper)
+create table if not exists public.social_accounts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  platform text not null check (platform in ('tiktok', 'instagram', 'youtube')),
+  username text not null,
+  profile_url text not null,
+  verification_code text not null,
+  is_verified boolean not null default false,
+  verified_at timestamptz,
+  created_at timestamptz not null default now(),
+  unique(platform, username)
+);
+
+-- 3. CAMPAIGNS (Dibuat oleh Brand)
+create table if not exists public.campaigns (
+  id uuid primary key default gen_random_uuid(),
+  brand_id uuid not null references public.profiles(id) on delete cascade,
+  title text not null,
+  brief_text text not null,
+  raw_material_url text not null,
+  required_hashtags text[] not null default '{}',
+  rpm_rate numeric(12,2) not null check (rpm_rate > 0), -- Tarif per 1.000 views
+  platform_fee_pct numeric(5,2) not null default 15.00 check (platform_fee_pct >= 0 and platform_fee_pct <= 80),
+  total_budget numeric(14,2) not null check (total_budget > 0),
+  remaining_budget numeric(14,2) not null check (remaining_budget >= 0),
+  max_payout_per_video numeric(14,2) not null default 500000 check (max_payout_per_video > 0),
+  status text not null check (status in ('draft', 'active', 'paused', 'completed')) default 'active',
+  created_at timestamptz not null default now()
+);
+
+-- 4. SUBMISSIONS (Video yang disetor Clipper)
+create table if not exists public.submissions (
+  id uuid primary key default gen_random_uuid(),
+  campaign_id uuid not null references public.campaigns(id) on delete cascade,
+  clipper_id uuid not null references public.profiles(id) on delete cascade,
+  social_account_id uuid references public.social_accounts(id) on delete set null,
+  platform text not null check (platform in ('tiktok', 'instagram', 'youtube')),
+  video_url text not null unique,
+  video_external_id text,
+  status text not null check (status in ('pending_review', 'approved', 'rejected', 'frozen_fraud')) default 'pending_review',
+  rejection_reason text,
+  current_views bigint not null default 0 check (current_views >= 0),
+  paid_views bigint not null default 0 check (paid_views >= 0),
+  likes_count bigint not null default 0 check (likes_count >= 0),
+  comments_count bigint not null default 0 check (comments_count >= 0),
+  gross_earned numeric(14,2) not null default 0 check (gross_earned >= 0),
+  net_earned numeric(14,2) not null default 0 check (net_earned >= 0),
+  last_synced_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- 5. VIEW LOGS (Jejak historis & anti-fraud)
+create table if not exists public.view_logs (
+  id bigserial primary key,
+  submission_id uuid not null references public.submissions(id) on delete cascade,
+  recorded_views bigint not null,
+  likes_count bigint not null default 0,
+  comments_count bigint not null default 0,
+  delta_views bigint not null default 0,
+  payout_added numeric(14,2) not null default 0,
+  fraud_flag boolean not null default false,
+  fraud_note text,
+  recorded_at timestamptz not null default now()
+);
+
+-- 6. WALLET TRANSACTIONS (Buku besar keuangan / audit ledger)
+create table if not exists public.wallet_transactions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  submission_id uuid references public.submissions(id) on delete set null,
+  campaign_id uuid references public.campaigns(id) on delete set null,
+  type text not null check (type in ('brand_deposit', 'clipper_earning', 'platform_fee', 'withdrawal_request', 'withdrawal_refund')),
+  amount numeric(14,2) not null,
+  description text not null,
+  created_at timestamptz not null default now()
+);
+
+-- 7. WITHDRAWALS (Penarikan saldo Clipper)
+create table if not exists public.withdrawals (
+  id uuid primary key default gen_random_uuid(),
+  clipper_id uuid not null references public.profiles(id) on delete cascade,
+  amount numeric(14,2) not null check (amount > 0),
+  admin_fee numeric(14,2) not null default 0 check (admin_fee >= 0),
+  net_payout numeric(14,2) not null check (net_payout > 0),
+  bank_name text not null,
+  bank_account_number text not null,
+  bank_account_holder text not null,
+  status text not null check (status in ('pending', 'approved', 'rejected')) default 'pending',
+  admin_note text,
+  processed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- ==========================================
+-- ATOMIC RPC: SINKRONISASI VIEWS, ANTI-FRAUD & HITUNG KOMISI
+-- ==========================================
+create or replace function public.process_view_sync(
+  p_submission_id uuid,
+  p_new_views bigint,
+  p_likes bigint default 0,
+  p_comments bigint default 0
+)
+returns jsonb
+language plpgsql
+security definer set search_path = public
+as $$
+declare
+  v_sub public.submissions%rowtype;
+  v_camp public.campaigns%rowtype;
+  v_delta bigint;
+  v_raw_gross numeric(14,2);
+  v_allowed_gross numeric(14,2);
+  v_fee_amount numeric(14,2);
+  v_net_amount numeric(14,2);
+  v_payable_views bigint;
+  v_is_fraud boolean := false;
+  v_fraud_reason text := null;
+begin
+  select * into v_sub
+  from public.submissions
+  where id = p_submission_id
+  for update;
+
+  if not found then
+    return jsonb_build_object('ok', false, 'error', 'Submission not found');
+  end if;
+
+  if v_sub.status <> 'approved' then
+    return jsonb_build_object('ok', false, 'error', 'Submission not approved or frozen');
+  end if;
+
+  select * into v_camp
+  from public.campaigns
+  where id = v_sub.campaign_id
+  for update;
+
+  if v_camp.status <> 'active' or v_camp.remaining_budget <= 0 then
+    return jsonb_build_object('ok', false, 'error', 'Campaign inactive or budget exhausted');
+  end if;
+
+  if p_new_views < v_sub.current_views then
+    return jsonb_build_object('ok', false, 'error', 'New views lower than current views');
+  end if;
+
+  v_delta := p_new_views - v_sub.current_views;
+
+  -- Deteksi lonjakan views tidak wajar vs engagement rendah
+  if v_delta >= 50000 and ((p_likes + p_comments)::numeric < (v_delta::numeric * 0.001)) then
+    v_is_fraud := true;
+    v_fraud_reason := 'Spike delta >= 50k with engagement < 0.1%';
+  end if;
+
+  if v_is_fraud then
+    update public.submissions
+    set status = 'frozen_fraud',
+        current_views = p_new_views,
+        likes_count = p_likes,
+        comments_count = p_comments,
+        last_synced_at = now()
+    where id = v_sub.id;
+
+    insert into public.view_logs (
+      submission_id, recorded_views, likes_count, comments_count,
+      delta_views, payout_added, fraud_flag, fraud_note
+    ) values (
+      v_sub.id, p_new_views, p_likes, p_comments,
+      v_delta, 0, true, v_fraud_reason
+    );
+
+    return jsonb_build_object('ok', true, 'fraud_frozen', true, 'reason', v_fraud_reason);
+  end if;
+
+  v_payable_views := greatest(0, p_new_views - v_sub.paid_views);
+  v_raw_gross := floor((v_payable_views::numeric / 1000.0) * v_camp.rpm_rate);
+
+  -- Batasi maksimal komisi per video & sisa budget campaign
+  v_allowed_gross := least(
+    v_raw_gross,
+    greatest(0, v_camp.max_payout_per_video - v_sub.gross_earned),
+    v_camp.remaining_budget
+  );
+
+  v_fee_amount := floor(v_allowed_gross * (v_camp.platform_fee_pct / 100.0));
+  v_net_amount := greatest(0, v_allowed_gross - v_fee_amount);
+
+  if v_allowed_gross > 0 then
+    -- Hitung ulang views yang terbayar secara proporsional
+    update public.submissions
+    set current_views = p_new_views,
+        paid_views = case
+          when v_raw_gross > 0 then v_sub.paid_views + floor((v_payable_views::numeric * (v_allowed_gross / v_raw_gross)))
+          else v_sub.paid_views
+        end,
+        likes_count = p_likes,
+        comments_count = p_comments,
+        gross_earned = v_sub.gross_earned + v_allowed_gross,
+        net_earned = v_sub.net_earned + v_net_amount,
+        last_synced_at = now()
+    where id = v_sub.id;
+
+    update public.campaigns
+    set remaining_budget = remaining_budget - v_allowed_gross,
+        status = case when (remaining_budget - v_allowed_gross) <= 0 then 'completed' else status end
+    where id = v_camp.id;
+
+    update public.profiles
+    set wallet_balance = wallet_balance + v_net_amount
+    where id = v_sub.clipper_id;
+
+    insert into public.wallet_transactions (user_id, submission_id, campaign_id, type, amount, description)
+    values (
+      v_sub.clipper_id, v_sub.id, v_camp.id, 'clipper_earning', v_net_amount,
+      'Komisi views campaign: ' || v_camp.title
+    );
+
+    if v_fee_amount > 0 then
+      insert into public.wallet_transactions (user_id, submission_id, campaign_id, type, amount, description)
+      values (
+        v_camp.brand_id, v_sub.id, v_camp.id, 'platform_fee', v_fee_amount,
+        'Platform fee (' || v_camp.platform_fee_pct || '%) dari campaign: ' || v_camp.title
+      );
+    end if;
+  else
+    update public.submissions
+    set current_views = p_new_views,
+        likes_count = p_likes,
+        comments_count = p_comments,
+        last_synced_at = now()
+    where id = v_sub.id;
+  end if;
+
+  insert into public.view_logs (
+    submission_id, recorded_views, likes_count, comments_count,
+    delta_views, payout_added, fraud_flag
+  ) values (
+    v_sub.id, p_new_views, p_likes, p_comments,
+    v_delta, v_net_amount, false
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'fraud_frozen', false,
+    'delta_views', v_delta,
+    'net_earned_added', v_net_amount,
+    'platform_fee', v_fee_amount
+  );
+end;
+$$;
+
+-- ==========================================
+-- ROW LEVEL SECURITY (RLS)
+-- ==========================================
+alter table public.profiles enable row level security;
+alter table public.social_accounts enable row level security;
+alter table public.campaigns enable row level security;
+alter table public.submissions enable row level security;
+alter table public.view_logs enable row level security;
+alter table public.wallet_transactions enable row level security;
+alter table public.withdrawals enable row level security;
+
+-- Helper cek role admin
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+as $$
+  select exists (
+    select 1 from public.profiles where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+-- Profiles policies
+create policy "profiles_select_own_or_admin" on public.profiles
+  for select using (auth.uid() = id or public.is_admin() or role = 'brand');
+create policy "profiles_update_own_or_admin" on public.profiles
+  for update using (auth.uid() = id or public.is_admin());
+
+-- Social accounts policies
+create policy "social_own_or_admin" on public.social_accounts
+  for all using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id or public.is_admin());
+
+-- Campaigns policies
+create policy "campaigns_read_all" on public.campaigns
+  for select using (true);
+create policy "campaigns_brand_insert" on public.campaigns
+  for insert with check (auth.uid() = brand_id or public.is_admin());
+create policy "campaigns_brand_update" on public.campaigns
+  for update using (auth.uid() = brand_id or public.is_admin());
+
+-- Submissions policies
+create policy "submissions_read_relevant" on public.submissions
+  for select using (
+    auth.uid() = clipper_id
+    or public.is_admin()
+    or exists (select 1 from public.campaigns c where c.id = campaign_id and c.brand_id = auth.uid())
+  );
+create policy "submissions_clipper_insert" on public.submissions
+  for insert with check (auth.uid() = clipper_id);
+create policy "submissions_brand_or_admin_update" on public.submissions
+  for update using (
+    public.is_admin()
+    or exists (select 1 from public.campaigns c where c.id = campaign_id and c.brand_id = auth.uid())
+  );
+
+-- View logs policies
+create policy "view_logs_read_relevant" on public.view_logs
+  for select using (
+    public.is_admin()
+    or exists (
+      select 1 from public.submissions s
+      where s.id = submission_id and s.clipper_id = auth.uid()
+    )
+  );
+
+-- Wallet transactions policies
+create policy "wallet_tx_read_own_or_admin" on public.wallet_transactions
+  for select using (auth.uid() = user_id or public.is_admin());
+
+-- Withdrawals policies
+create policy "withdrawals_read_own_or_admin" on public.withdrawals
+  for select using (auth.uid() = clipper_id or public.is_admin());
+create policy "withdrawals_insert_own" on public.withdrawals
+  for insert with check (auth.uid() = clipper_id);
+create policy "withdrawals_admin_update" on public.withdrawals
+  for update using (public.is_admin());
