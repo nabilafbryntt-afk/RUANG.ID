@@ -1,0 +1,134 @@
+{
+  "name": "ruang-id-clipping",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "lucide-react": "^0.454.0",
+    "next": "14.2.15",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  }
+}
+on_id, campaign_id, type, amount, description)
+    values (
+      v_sub.clipper_id, v_sub.id, v_camp.id, 'clipper_earning', v_net_amount,
+      'Komisi views campaign: ' || v_camp.title
+    );
+
+    if v_fee_amount > 0 then
+      insert into public.wallet_transactions (user_id, submission_id, campaign_id, type, amount, description)
+      values (
+        v_camp.brand_id, v_sub.id, v_camp.id, 'platform_fee', v_fee_amount,
+        'Platform fee (' || v_camp.platform_fee_pct || '%) dari campaign: ' || v_camp.title
+      );
+    end if;
+  else
+    update public.submissions
+    set current_views = p_new_views,
+        likes_count = p_likes,
+        comments_count = p_comments,
+        last_synced_at = now()
+    where id = v_sub.id;
+  end if;
+
+  insert into public.view_logs (
+    submission_id, recorded_views, likes_count, comments_count,
+    delta_views, payout_added, fraud_flag
+  ) values (
+    v_sub.id, p_new_views, p_likes, p_comments,
+    v_delta, v_net_amount, false
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'fraud_frozen', false,
+    'delta_views', v_delta,
+    'net_earned_added', v_net_amount,
+    'platform_fee', v_fee_amount
+  );
+end;
+$$;
+
+-- ==========================================
+-- ROW LEVEL SECURITY (RLS)
+-- ==========================================
+alter table public.profiles enable row level security;
+alter table public.social_accounts enable row level security;
+alter table public.campaigns enable row level security;
+alter table public.submissions enable row level security;
+alter table public.view_logs enable row level security;
+alter table public.wallet_transactions enable row level security;
+alter table public.withdrawals enable row level security;
+
+-- Helper cek role admin
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+as $$
+  select exists (
+    select 1 from public.profiles where id = auth.uid() and role = 'admin'
+  );
+$$;
+
+-- Profiles policies
+create policy "profiles_select_own_or_admin" on public.profiles
+  for select using (auth.uid() = id or public.is_admin() or role = 'brand');
+create policy "profiles_update_own_or_admin" on public.profiles
+  for update using (auth.uid() = id or public.is_admin());
+
+-- Social accounts policies
+create policy "social_own_or_admin" on public.social_accounts
+  for all using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id or public.is_admin());
+
+-- Campaigns policies
+create policy "campaigns_read_all" on public.campaigns
+  for select using (true);
+create policy "campaigns_brand_insert" on public.campaigns
+  for insert with check (auth.uid() = brand_id or public.is_admin());
+create policy "campaigns_brand_update" on public.campaigns
+  for update using (auth.uid() = brand_id or public.is_admin());
+
+-- Submissions policies
+create policy "submissions_read_relevant" on public.submissions
+  for select using (
+    auth.uid() = clipper_id
+    or public.is_admin()
+    or exists (select 1 from public.campaigns c where c.id = campaign_id and c.brand_id = auth.uid())
+  );
+create policy "submissions_clipper_insert" on public.submissions
+  for insert with check (auth.uid() = clipper_id);
+create policy "submissions_brand_or_admin_update" on public.submissions
+  for update using (
+    public.is_admin()
+    or exists (select 1 from public.campaigns c where c.id = campaign_id and c.brand_id = auth.uid())
+  );
+
+-- View logs policies
+create policy "view_logs_read_relevant" on public.view_logs
+  for select using (
+    public.is_admin()
+    or exists (
+      select 1 from public.submissions s
+      where s.id = submission_id and s.clipper_id = auth.uid()
+    )
+  );
+
+-- Wallet transactions policies
+create policy "wallet_tx_read_own_or_admin" on public.wallet_transactions
+  for select using (auth.uid() = user_id or public.is_admin());
+
+-- Withdrawals policies
+create policy "withdrawals_read_own_or_admin" on public.withdrawals
+  for select using (auth.uid() = clipper_id or public.is_admin());
+create policy "withdrawals_insert_own" on public.withdrawals
+  for insert with check (auth.uid() = clipper_id);
+create policy "withdrawals_admin_update" on public.withdrawals
+  for update using (public.is_admin());
