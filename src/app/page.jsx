@@ -546,5 +546,3 @@ export default function RuangIdPage() {
               ))}
             </div>
           </section>
-
-          <section className="rounded-2xl border border-sl
