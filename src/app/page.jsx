@@ -351,6 +351,80 @@ export default function RuangIdPage() {
     await loadAllData(session.user.id);
   };
 
+  const inputClass = 'rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm';
+  const campaignTitle = (id) => campaigns.find((c) => c.id === id)?.title || '-';
+
+  const statusBadge = (status) => {
+    const styles = {
+      pending_review: 'bg-amber-500/20 text-amber-300',
+      pending: 'bg-amber-500/20 text-amber-300',
+      approved: 'bg-emerald-500/20 text-emerald-300',
+      rejected: 'bg-rose-500/20 text-rose-300',
+      frozen_fraud: 'bg-rose-500/20 text-rose-300',
+    };
+    return (
+      <span
+        className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase ${
+          styles[status] || 'bg-slate-700 text-slate-300'
+        }`}
+      >
+        {status}
+      </span>
+    );
+  };
+
+  const renderSubmissionReview = (list) =>
+    list.length === 0 ? (
+      <p className="text-xs text-slate-500">Belum ada video yang disetor.</p>
+    ) : (
+      <div className="space-y-2">
+        {list.map((sub) => (
+          <div
+            key={sub.id}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+          >
+            <div className="min-w-0 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold uppercase text-emerald-400">{sub.platform}</span>
+                {statusBadge(sub.status)}
+              </div>
+              <div className="text-slate-300">{campaignTitle(sub.campaign_id)}</div>
+              <a
+                href={sub.video_url}
+                target="_blank"
+                rel="noreferrer"
+                className="block truncate text-sky-400 hover:underline"
+              >
+                {sub.video_url}
+              </a>
+              <div className="text-slate-500">
+                {Number(sub.current_views || 0).toLocaleString('id-ID')} views • Komisi{' '}
+                {formatIDR(sub.net_earned)}
+              </div>
+            </div>
+            {sub.status === 'pending_review' && (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleUpdateSubmissionStatus(sub.id, 'approved')}
+                  className="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1 font-semibold text-slate-950"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Setujui
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleUpdateSubmissionStatus(sub.id, 'rejected')}
+                  className="flex items-center gap-1 rounded-lg bg-rose-500 px-3 py-1 font-semibold text-white"
+                >
+                  <XCircle className="h-3.5 w-3.5" /> Tolak
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+
   if (loading) {
     return <div className="p-6 text-center text-slate-300">Memuat RUANG.ID...</div>;
   }
@@ -546,4 +620,391 @@ export default function RuangIdPage() {
               ))}
             </div>
           </section>
-          )}
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Video className="h-4 w-4 text-emerald-400" /> 2. Setor Video Clipping
+            </h2>
+            <form onSubmit={handleSubmitClip} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <select
+                value={selectedCampaignId}
+                onChange={(e) => setSelectedCampaignId(e.target.value)}
+                className={inputClass}
+              >
+                {campaigns.length === 0 && <option value="">Belum ada campaign</option>}
+                {campaigns
+                  .filter((c) => c.status === 'active')
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title} ({formatIDR(c.rpm_rate)}/1K views)
+                    </option>
+                  ))}
+              </select>
+              <select
+                value={platform}
+                onChange={(e) => setPlatform(e.target.value)}
+                className={inputClass}
+              >
+                <option value="tiktok">TikTok</option>
+                <option value="instagram">Instagram Reels</option>
+                <option value="youtube">YouTube Shorts</option>
+              </select>
+              <input
+                type="url"
+                placeholder="Link video yang sudah diposting"
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                className={inputClass}
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950"
+              >
+                Setor Video
+              </button>
+            </form>
+
+            {campaigns.length > 0 && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {campaigns
+                  .filter((c) => c.status === 'active')
+                  .map((c) => (
+                    <div key={c.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+                      <div className="flex items-center gap-2 font-semibold text-white">
+                        <Megaphone className="h-3.5 w-3.5 text-emerald-400" /> {c.title}
+                      </div>
+                      <p className="mt-1 text-slate-400">{c.brief_text}</p>
+                      <div className="mt-1 text-slate-500">
+                        RPM {formatIDR(c.rpm_rate)} • Sisa budget {formatIDR(c.remaining_budget)} •{' '}
+                        {(c.required_hashtags || []).join(' ')}
+                      </div>
+                      <a
+                        href={c.raw_material_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-1 inline-block text-sky-400 hover:underline"
+                      >
+                        Materi mentah
+                      </a>
+                    </div>
+                  ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <RefreshCw className="h-4 w-4 text-emerald-400" /> 3. Video Saya &amp; Sync Views
+            </h2>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-slate-400">Simulasi views</span>
+                <input
+                  type="number"
+                  value={simViewsInput}
+                  onChange={(e) => setSimViewsInput(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400">Likes</span>
+                <input
+                  type="number"
+                  value={simLikesInput}
+                  onChange={(e) => setSimLikesInput(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-slate-400">Komentar</span>
+                <input
+                  type="number"
+                  value={simCommentsInput}
+                  onChange={(e) => setSimCommentsInput(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+            </div>
+            {submissions.length === 0 ? (
+              <p className="text-xs text-slate-500">Belum ada video yang disetor.</p>
+            ) : (
+              <div className="space-y-2">
+                {submissions.map((sub) => (
+                  <div
+                    key={sub.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold uppercase text-emerald-400">{sub.platform}</span>
+                        {statusBadge(sub.status)}
+                      </div>
+                      <div className="text-slate-300">{campaignTitle(sub.campaign_id)}</div>
+                      <div className="truncate text-slate-500">{sub.video_url}</div>
+                      <div className="text-slate-400">
+                        {Number(sub.current_views || 0).toLocaleString('id-ID')} views • Komisi{' '}
+                        {formatIDR(sub.net_earned)}
+                      </div>
+                    </div>
+                    {sub.status === 'approved' && (
+                      <button
+                        type="button"
+                        onClick={() => handleSyncSubmission(sub.id)}
+                        className="flex items-center gap-1 rounded-lg bg-sky-500 px-3 py-1 font-semibold text-slate-950"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" /> Sync Views
+                      </button>
+                    )}
+                    {sub.status === 'frozen_fraud' && (
+                      <span className="flex items-center gap-1 text-rose-300">
+                        <AlertTriangle className="h-3.5 w-3.5" /> Dibekukan
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Wallet className="h-4 w-4 text-emerald-400" /> 4. Tarik Saldo
+            </h2>
+            <p className="text-xs text-slate-400">Minimal penarikan Rp25.000, biaya admin Rp2.500.</p>
+            <form onSubmit={handleWithdraw} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+              <input
+                type="number"
+                placeholder="Nominal"
+                value={wdAmount}
+                onChange={(e) => setWdAmount(e.target.value)}
+                className={inputClass}
+              />
+              <input
+                type="text"
+                placeholder="Bank / e-wallet"
+                value={bankName}
+                onChange={(e) => setBankName(e.target.value)}
+                className={inputClass}
+              />
+              <input
+                type="text"
+                placeholder="No. rekening / HP"
+                value={bankAcc}
+                onChange={(e) => setBankAcc(e.target.value)}
+                className={inputClass}
+              />
+              <input
+                type="text"
+                placeholder="Nama pemilik"
+                value={bankHolder}
+                onChange={(e) => setBankHolder(e.target.value)}
+                className={inputClass}
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950"
+              >
+                Ajukan
+              </button>
+            </form>
+            <div className="space-y-2">
+              {withdrawals.map((wd) => (
+                <div
+                  key={wd.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                >
+                  <div className="text-slate-300">
+                    {formatIDR(wd.amount)} → {wd.bank_name} ({wd.bank_account_number}) • Diterima{' '}
+                    {formatIDR(wd.net_payout)}
+                  </div>
+                  {statusBadge(wd.status)}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="text-base font-semibold text-white">Riwayat Transaksi</h2>
+            {transactions.length === 0 ? (
+              <p className="text-xs text-slate-500">Belum ada transaksi.</p>
+            ) : (
+              <div className="space-y-1">
+                {transactions.map((tx) => (
+                  <div
+                    key={tx.id}
+                    className="flex items-center justify-between gap-2 border-b border-slate-800 py-1.5 text-xs"
+                  >
+                    <span className="text-slate-400">{tx.description}</span>
+                    <span
+                      className={`font-semibold ${
+                        Number(tx.amount) < 0 ? 'text-rose-300' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatIDR(tx.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {profile?.role === 'brand' && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <PlusCircle className="h-4 w-4 text-emerald-400" /> Buat Campaign Baru
+            </h2>
+            <form onSubmit={handleCreateCampaign} className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                placeholder="Judul campaign"
+                value={campTitle}
+                onChange={(e) => setCampTitle(e.target.value)}
+                className={inputClass}
+              />
+              <input
+                type="url"
+                placeholder="Link materi mentah (Google Drive, dll)"
+                value={campMaterial}
+                onChange={(e) => setCampMaterial(e.target.value)}
+                className={inputClass}
+              />
+              <textarea
+                placeholder="Brief untuk clipper"
+                value={campBrief}
+                onChange={(e) => setCampBrief(e.target.value)}
+                rows={3}
+                className={`${inputClass} sm:col-span-2`}
+              />
+              <input
+                type="text"
+                placeholder="Hashtag wajib"
+                value={campHashtags}
+                onChange={(e) => setCampHashtags(e.target.value)}
+                className={inputClass}
+              />
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-400">RPM (Rp per 1.000 views)</span>
+                <input
+                  type="number"
+                  value={campRpm}
+                  onChange={(e) => setCampRpm(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-400">Total budget</span>
+                <input
+                  type="number"
+                  value={campBudget}
+                  onChange={(e) => setCampBudget(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+              <label className="space-y-1 text-xs">
+                <span className="text-slate-400">Maks. payout per video</span>
+                <input
+                  type="number"
+                  value={campMaxPerVideo}
+                  onChange={(e) => setCampMaxPerVideo(e.target.value)}
+                  className={`${inputClass} w-full`}
+                />
+              </label>
+              <button
+                type="submit"
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 sm:col-span-2"
+              >
+                Aktifkan Campaign
+              </button>
+            </form>
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Megaphone className="h-4 w-4 text-emerald-400" /> Campaign Saya
+            </h2>
+            <div className="space-y-2">
+              {campaigns
+                .filter((c) => c.brand_id === session.user.id)
+                .map((c) => (
+                  <div key={c.id} className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white">{c.title}</span>
+                      <span className="uppercase text-slate-400">{c.status}</span>
+                    </div>
+                    <div className="mt-1 text-slate-500">
+                      RPM {formatIDR(c.rpm_rate)} • Sisa {formatIDR(c.remaining_budget)} dari{' '}
+                      {formatIDR(c.total_budget)}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Video className="h-4 w-4 text-emerald-400" /> Review Video Masuk
+            </h2>
+            {renderSubmissionReview(submissions)}
+          </section>
+        </div>
+      )}
+
+      {profile?.role === 'admin' && (
+        <div className="space-y-6">
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" /> Moderasi Video
+            </h2>
+            {renderSubmissionReview(submissions)}
+          </section>
+
+          <section className="rounded-2xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Wallet className="h-4 w-4 text-emerald-400" /> Pengajuan Withdraw
+            </h2>
+            {withdrawals.length === 0 ? (
+              <p className="text-xs text-slate-500">Belum ada pengajuan withdraw.</p>
+            ) : (
+              <div className="space-y-2">
+                {withdrawals.map((wd) => (
+                  <div
+                    key={wd.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs"
+                  >
+                    <div className="text-slate-300">
+                      {formatIDR(wd.amount)} → {wd.bank_name} ({wd.bank_account_number} a.n.{' '}
+                      {wd.bank_account_holder}) • Transfer {formatIDR(wd.net_payout)}
+                    </div>
+                    {wd.status === 'pending' ? (
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleProcessWithdrawal(wd, 'approved')}
+                          className="flex items-center gap-1 rounded-lg bg-emerald-500 px-3 py-1 font-semibold text-slate-950"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Sudah Ditransfer
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleProcessWithdrawal(wd, 'rejected')}
+                          className="flex items-center gap-1 rounded-lg bg-rose-500 px-3 py-1 font-semibold text-white"
+                        >
+                          <XCircle className="h-3.5 w-3.5" /> Tolak
+                        </button>
+                      </div>
+                    ) : (
+                      statusBadge(wd.status)
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
